@@ -20,8 +20,45 @@ const PK = id => 'p' + id;
 chrome.runtime.onInstalled.addListener(async () => {
   chrome.contextMenus.create({ id: 'all', title: 'Alle ausführen', contexts: ['action'] });
   syncBridge((await getCfg()).wd).catch(() => {});      // Button "Patchday" in T3 Watchdock (nach Update/Reload neu registrieren)
+  syncAlarm(false);
 });
-chrome.contextMenus.onClicked.addListener(i => { if (i.menuItemId === 'all') chrome.tabs.create({ url: 'batch.html' }); });
+chrome.contextMenus.onClicked.addListener(i => { if (i.menuItemId === 'all') openBatch(''); });
+
+// ---------- Zeitplan: "Alle ausführen" wöchentlich (Einstellungen: sched, schedDay, schedTime) ----------
+const BATCH = chrome.runtime.getURL('batch.html');
+// Nie zwei Läufe gleichzeitig: offene Fortschrittsseite = läuft bereits
+const openBatch = async q => {
+  const open = (await chrome.tabs.query({})).find(t => (t.url || '').startsWith(BATCH));
+  if (open) { chrome.tabs.update(open.id, { active: true }); chrome.windows.update(open.windowId, { focused: true }); return false; }
+  await chrome.tabs.create({ url: 'batch.html' + q, active: true });
+  return true;
+};
+const startScheduled = async () => {
+  log('Zeitplan: Start');
+  if (await openBatch('?sched=1')) await LS.set({ lastRun: Date.now() });
+  syncAlarm(false);
+};
+// Nächsten Termin setzen (einmaliger Alarm je Woche = Sommer-/Winterzeit korrekt).
+// catchUp (Chrome-Start): Termin heute verpasst (Chrome aus) und max. 12 h her -> jetzt nachholen
+async function syncAlarm(catchUp) {
+  await chrome.alarms.clear('patchday');
+  const c = await getCfg(), now = Date.now();
+  if (!c.sched) return;
+  const prev = schedOcc(c, now, -1);
+  if (catchUp && (c.lastRun || 0) < prev && now - prev < 12 * 36e5) return startScheduled();
+  const when = schedOcc(c, now, 1);
+  chrome.alarms.create('patchday', { when });
+  log('Zeitplan: nächster Lauf', new Date(when).toLocaleString());
+}
+chrome.alarms.onAlarm.addListener(a => {
+  if (a.name !== 'patchday') return;
+  if (Date.now() - a.scheduledTime > 12 * 36e5) return syncAlarm(false);   // z. B. Rechner lange im Ruhezustand: nicht nachts nachholen
+  startScheduled();
+});
+chrome.runtime.onStartup.addListener(() => syncAlarm(true));
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area === 'local' && ['sched', 'schedDay', 'schedTime'].some(k => k in ch)) syncAlarm(false);
+});
 
 // Button "Patchday" auf der Projektseite in T3 Watchdock (über wd-bridge.js) = Klick auf das Symbol
 // Klick sofort bestätigen (der Lauf kann Minuten dauern: Dialoge); Ergebnis danach per Nachricht an die Seite (Meldung)

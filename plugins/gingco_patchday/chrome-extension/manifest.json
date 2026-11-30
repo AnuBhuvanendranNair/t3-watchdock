@@ -1,13 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Patchday",
-  "version": "2.1",
+  "version": "2.2",
   "description": "Überträgt die Update-Historie aus T3 Watchdock ins OpenProject Patchday Protokoll.",
   "permissions": [
     "scripting",
     "activeTab",
     "storage",
-    "contextMenus"
+    "contextMenus",
+    "alarms",
+    "notifications"
   ],
   "host_permissions": [
     "https://op.hub.gingco.de/*",

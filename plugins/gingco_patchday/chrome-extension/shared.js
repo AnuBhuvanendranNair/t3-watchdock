@@ -3,7 +3,8 @@
 const OP = 'op.hub.gingco.de';
 const DEF_NAMES = ['Siva', 'Anu BN'], DEF_WD = 'http://127.0.0.1:8787';
 const getCfg = async () => {
-  const c = Object.assign({ askTime: true, wd: DEF_WD, map: [] }, await chrome.storage.local.get(['names', 'askTime', 'wd', 'map']));
+  const c = Object.assign({ askTime: true, wd: DEF_WD, map: [], auto: false, sched: false, schedDay: 2, schedTime: '09:30', lastRun: 0 },
+    await chrome.storage.local.get(['names', 'askTime', 'wd', 'map', 'auto', 'sched', 'schedDay', 'schedTime', 'lastRun']));
   if (!Array.isArray(c.names) || !c.names.length) c.names = DEF_NAMES;
   if (!Array.isArray(c.map)) c.map = [];               // [{domain: Produktiv-Domain der Website, name, op: OpenProject-Link}]
   c.wd = String(c.wd || DEF_WD).trim().replace(/\/+$/, '');
@@ -15,6 +16,15 @@ const normDomain = s => {
   if (/^https?:\/\//.test(s)) { try { s = new URL(s).hostname; } catch (e) { return ''; } }
   s = s.replace(/[/?#].*$/, '').replace(/:\d+$/, '').replace(/^www\./, '');
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(s) ? s : '';
+};
+// Zeitplan: Termin (Wochentag schedDay 0=So…6=Sa, Uhrzeit schedTime) nach (dir=1) bzw. zuletzt vor/gleich (dir=-1) Zeitpunkt from
+const schedOcc = (c, from, dir) => {
+  const [h, mi] = String(c.schedTime || '09:30').split(':').map(Number);
+  const d = new Date(from); d.setHours(h, mi, 0, 0);
+  d.setDate(d.getDate() + ((Number(c.schedDay) - d.getDay() + 7) % 7));   // Termin dieser Woche ab heute
+  if (dir > 0 && d.getTime() <= from) d.setDate(d.getDate() + 7);
+  if (dir < 0 && d.getTime() > from) d.setDate(d.getDate() - 7);
+  return d.getTime();
 };
 const opEditUrl = op => op.trim().replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/\/edit$/, '') + '/edit';
 
@@ -60,6 +70,7 @@ async function listWD() {
 }
 // ---------- läuft auf OpenProject (MAIN world, braucht ckeditorInstance) ----------
 // o.step = "[3/12] " im Lauf "Alle ausführen": Präfix in Dialogen, Rückgabe = Ergebnis für die Fortschrittsseite
+// o.auto = Automatik: keine Dialoge (Uhrzeit automatisch, "Keine Updates gefunden" ohne Rückfrage, Speichern ohne Bestätigung, fremde Seite = überspringen)
 async function writeOP(data, cfg, o = {}) {
   const S = o.step || '';
   const pad = n => String(n).padStart(2, '0');
@@ -68,12 +79,15 @@ async function writeOP(data, cfg, o = {}) {
     ed = (document.querySelector('.ck-editor__editable') || {}).ckeditorInstance || null;
     if (!ed) await new Promise(r => setTimeout(r, 500));
   }
-  if (!ed) { alert(S + 'Editor nicht gefunden. Bitte in T3 Watchdock erneut starten.'); return 'error'; }
+  if (!ed) { if (!o.auto) alert(S + 'Editor nicht gefunden. Bitte in T3 Watchdock erneut starten.'); return 'noeditor'; }
 
   const pageKey = 'pd_site_' + location.pathname.replace(/\/edit$/, '');
   const prev = localStorage.getItem(pageKey);
-  if (prev && prev !== data.site && !confirm(S + 'ACHTUNG: Diese Seite wurde bisher für ' + prev +
+  if (prev && prev !== data.site) {
+    if (o.auto) return { res: 'mismatch', info: prev };   // Automatik: nie in ein fremdes Protokoll schreiben
+    if (!confirm(S + 'ACHTUNG: Diese Seite wurde bisher für ' + prev +
       ' verwendet, jetzt kommen die Daten von ' + data.site + '.\nTrotzdem fortfahren?')) return 'cancel';
+  }
 
   const doc = new DOMParser().parseFromString('<div id="r">' + ed.getData() + '</div>', 'text/html');
   const root = doc.getElementById('r');
@@ -144,14 +158,14 @@ async function writeOP(data, cfg, o = {}) {
   if (!neu.length && !add.length) {
     const msg = data.site + ': ' + (data.cnt ? 'Keine neuen Einträge, alles ist schon im Protokoll.' : 'Keine Einträge in der Update-Historie gefunden.');
     if (byD.has(today)) { if (!S) alert(msg); return 'nothing'; }
-    if (!confirm(S + msg + '\n\nZeile "' + NONE + '" für ' + fmtD(today) + ' ' + nowT + ' eintragen?')) return 'cancel';
+    if (!o.auto && !confirm(S + msg + '\n\nZeile "' + NONE + '" für ' + fmtD(today) + ' ' + nowT + ' eintragen?')) return 'cancel';
     neu.push({ d: today, items: [], none: true });
   }
   const times = {};
   const od = neu.filter(g => g.d !== today).map(g => g.d);
   if (od.length) {
     let parts = [''];
-    if (cfg.askTime) {
+    if (cfg.askTime && !o.auto) {
       const inp = prompt(S + data.site + ': Uhrzeit (HH:MM) für diese Daten, in dieser Reihenfolge, mit Komma getrennt:\n' + od.map(fmtD).join(', ') +
         '\n\nBeispiel: 14:30, 09:15\nNur eine Zeit = für alle Daten. Leer = automatisch 09:00-17:00 (ohne Mittagspause 12-13 Uhr, gleicher Tag: fortlaufend nach der letzten Website)', '');
       if (inp === null) return 'cancel';
@@ -225,7 +239,9 @@ async function writeOP(data, cfg, o = {}) {
       p.textContent = headOf(/Core/.test(t) || c, /Plugins/.test(t) || o, /Server/.test(t) || sv);
     }
   }
-  if (!confirm(S + 'Website: ' + data.site + '\nOpenProject: ' + location.pathname.replace(/\/edit$/, '') +
+  const info = neu.map(g => fmtD(g.d) + ' ' + tOf(g) + ' – ' + g.who + ' (' + (g.none ? NONE : g.items.length + ' Updates') + ')')
+    .concat(add.map(a => cellTxt(a.r) + ' (+' + a.g.items.length + ' Updates)')).join('; ');
+  if (!o.auto && !confirm(S + 'Website: ' + data.site + '\nOpenProject: ' + location.pathname.replace(/\/edit$/, '') +
       '\n\nNeue Zeilen: ' + neu.length + '\n' + neu.map(g => fmtD(g.d) + ' ' + tOf(g) + ' – ' + g.who + ' (' + (g.none ? NONE : g.items.length + ' Updates') + ')').join('\n') +
       (add.length ? '\n\nErgänzte Zeilen: ' + add.length + '\n' + add.map(a => cellTxt(a.r) + ' (+' + a.g.items.length + ' Updates)').join('\n') : '') +
       '\n\nSpeichern?')) return 'cancel';
@@ -235,7 +251,7 @@ async function writeOP(data, cfg, o = {}) {
   const lim = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
   Object.keys(localStorage).filter(k => k.startsWith('pd_t_') && k.slice(5) < lim).forEach(k => localStorage.removeItem(k));
   const b = [...document.querySelectorAll('button,input[type=submit]')].find(x => /^\s*(Save|Speichern)\s*$/.test(x.innerText || x.value));
-  if (!b) { alert(S + 'Inhalt eingefügt, bitte selbst speichern.'); return 'manual'; }
+  if (!b) { if (!o.auto) alert(S + 'Inhalt eingefügt, bitte selbst speichern.'); return 'manual'; }
   setTimeout(() => b.click(), 50); // erst Ergebnis zurückgeben, dann Seitenwechsel durch Speichern
-  return 'saved';
+  return { res: 'saved', info };
 }
