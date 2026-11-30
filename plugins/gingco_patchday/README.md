@@ -1,4 +1,4 @@
-**Patchday Plugin – README - Gingco Communication - Version: 2.1 - 11 2026**
+**Patchday Plugin – README - Gingco Communication - Version: 2.2 - 11 2026**
 
 ---
 
@@ -46,7 +46,12 @@ The same folder works in Firefox 128+ (`manifest.json` lists the background scri
 ## Workflow
 
 - **One project:** open the project page in T3 Watchdock (`#/p/<id>`) and click **Patchday** (button) or the extension icon. T3 Watchdock reads the site again (t3monitor, production), then OpenProject opens next to it and the rows are inserted as before. No link yet → the extension asks once and saves it in its settings.
-- **All projects:** right-click the extension icon → **Alle ausführen**. Runs every mapping in the settings.
+- **All projects:** right-click the extension icon → **Alle ausführen**. Runs every mapping in the settings except those with the **Alle** checkbox unticked (count shown at start and in the summary). CSV has a 5th column `Alle ausführen` (`ja`/`nein`); older CSVs import as `ja`.
+- **Automatik** (option *Automatik für „Alle ausführen“*): run-all without dialogs — names from the settings, automatic times, "Keine Updates gefunden" without asking, saves without the *Speichern?* confirmation. A protocol previously used for another website is **skipped** (never overwritten) and marked red. The progress table shows what was written per website. Single start (icon / button) keeps all dialogs.
+- **Schedule** (option *Zeitplan*): starts *Alle ausführen* weekly on the chosen day and time (default off, Tuesday 09:30). Uses the Automatik setting; without it the usual dialogs appear. Needs Chrome running, T3 Watchdock reachable, OpenProject login. Missed because Chrome was closed → made up at the next Chrome start, at most 12 h after the scheduled time. Never two runs at once. Choose a time between 09:00 and 17:00: rows for today get the current time. The settings page shows the next run.
+- **OpenProject login during run-all:** if OpenProject shows its login page, the run pauses up to 10 minutes and continues after login in the work tab.
+- **Notification:** a desktop notification with the result when an Automatik or scheduled run ends.
+- **CSV:** additional rows `Automatik;ja|nein` and `Zeitplan;Di 09:30|aus`.
 - **Nothing new** (history empty or everything already in the protocol): asks, then adds a row for today with "Keine Updates gefunden" — as in 1.x. No prompt if today already has a row.
 - **Login:** only OpenProject (log in first; on the login page the rows are inserted after login, within 10 minutes). No T3Monitor login needed.
 
@@ -86,6 +91,7 @@ The extension calls these from inside the T3 Watchdock tab (same origin), so T3 
 
 | Version | Changes |
 |---|---|
+| 2.2 | Skip websites in *Alle ausführen* (checkbox *Alle*); Automatik (run-all without dialogs); weekly schedule; waits for OpenProject login; desktop notification; new permissions `alarms`, `notifications` |
 | 2.1 | Server changes (PHP, MySQL, nginx) in the protocol, heading names *Server* |
 | 2.0 | Data from T3 Watchdock instead of T3Monitor; mapping by production domain; optional *Patchday* button in T3 Watchdock; Firefox 128+; 1.x CSV mapping rows are taken over when their website is a domain |
 | 1.4 | Last stand-alone version (repository `patchday`) |
